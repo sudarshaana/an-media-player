@@ -54,7 +54,7 @@ Pick one before anything else is built.
 | P2 | Browser list/grid | Native row/tile | After row 8, then every 25 rows; none in folders with fewer than 10 items | Ad tile matches the grid cell size, so it doesn't break layout |
 | P3 | Servers screen, Downloads screen | Adaptive anchored banner above the nav bar | Always while the screen is visible | Not on Settings, Connect or Series |
 | P4 | After closing the player | Interstitial | Only if the user watched ≥ 10 min, at most 1 per 30 min, at most 3 per day, never between autoplayed episodes | Preload when playback starts; show after `BackHandler` saves progress |
-| P5 | Downloads: "Download faster" | Rewarded (optional) | User taps it | Gives 3 parallel downloads instead of 1 for 24 h. Nothing essential sits behind an ad |
+| P5 | Downloads: "Download faster" | Rewarded (optional) | User taps it | Gives 4 parallel downloads instead of 2 (`MAX_ACTIVE`) for 24 h. Nothing essential sits behind an ad |
 
 Start with P1–P3. Add P4 only if retention holds (see §7). P5 is optional.
 
