@@ -847,7 +847,8 @@ private fun TopChrome(
 ) {
     Row(
         Modifier.fillMaxWidth()
-            .then(if (cinema) Modifier else Modifier.background(Color.Black.copy(alpha = 0.45f)))
+            // Fade out rather than a flat band — a solid scrim left a hard edge across the video.
+            .then(if (cinema) Modifier else Modifier.background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent))))
             .padding(start = 8.dp, end = 8.dp, top = 8.dp, bottom = 28.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

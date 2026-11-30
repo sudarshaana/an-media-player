@@ -127,6 +127,9 @@ fun PlayerHost(request: PlaybackRequest, settings: AppSettings, onClose: () -> U
     // Downloads carry no sibling subtitle/cover — those live on the server, never fetched offline.
     val subtitleUrl = if (offline) null else matchSubtitle(loaded, file)?.let { MediaRepo.fileUrl(request.serverId, curPath, it.name) }
     val coverUrl = if (offline) request.localCoverUrl else loaded.firstOrNull { it.type == xyz.devnerd.anmediaplayer.data.EntryType.IMAGE }?.let { MediaRepo.fileUrl(request.serverId, curPath, it.name) }
+        // No folder image → the IMDb poster the browser already looked up for this file, so
+        // Continue watching shows the same art instead of a gradient.
+        ?: xyz.devnerd.anmediaplayer.data.OmdbRepo.cached(file)?.poster
 
     fun goTo(ep: EpisodeRef?) {
         ep ?: return

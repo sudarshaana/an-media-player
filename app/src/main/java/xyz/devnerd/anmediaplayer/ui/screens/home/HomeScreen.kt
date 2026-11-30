@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -223,7 +224,7 @@ private fun SectionHead(
                 action,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
         if (toggleLabel != null) {
@@ -233,7 +234,9 @@ private fun SectionHead(
                 state = rememberTooltipState(),
             ) {
                 Box(
+                    // 30dp visual chip, 48dp touch target.
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(30.dp)
                         .clip(CircleShape)
                         .background(if (toggled) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
