@@ -250,6 +250,65 @@ fun BrowserScreen(
             else listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
         }.collect { if (it) navCb(true) }
     }
+    // Row / cell bodies, shared by the entries before and after the in-list ad.
+    val listRow: @Composable (Entry) -> Unit = { e ->
+        val key = progressKey(serverId, path, e.name)
+        val isVid = e.type == EntryType.VIDEO
+        val pct = if (isVid && e.durSec != null) getProgress(key).toFloat() / e.durSec * 100 else 0f
+        val artSeed = if (isVid) e.name else null
+        val thumb = when {
+            e.isDir -> rememberFolderThumb(serverId, path + e.name)
+            isVid -> folderImageUrl
+            e.type == EntryType.IMAGE -> MediaRepo.fileUrl(serverId, path, e.name)
+            else -> null
+        }
+        BrowseListRow(
+            entry = e,
+            meta = fileMeta(e),
+            artSeed = artSeed,
+            thumbModel = thumb ?: if (e.isDir && path.isEmpty()) xyz.devnerd.anmediaplayer.ui.components.categoryCover(e.name) else null,
+            watched = isVid && isWatched(key, e.durSec),
+            pct = pct,
+            res = if (isVid) resFor(e.name) else null,
+            onClick = { open(e) },
+            onMenu = { menuFor = e; menuPath = path },
+            onLongClick = if (e.isDir) ({ pinFolder(e) }) else null,
+            pinned = e.isDir && isBookmarked(serverId, path + e.name),
+            metaName = metaNameFor(e),
+        )
+    }
+    val gridCell: @Composable (Entry) -> Unit = { e ->
+        val key = progressKey(serverId, path, e.name)
+        val isVid = e.type == EntryType.VIDEO
+        val pct = if (isVid && e.durSec != null) getProgress(key).toFloat() / e.durSec * 100 else 0f
+        val np = if (isVid) prettyName(e.name) else null
+        val label = if (e.isDir) cleanTitle(e.name) else (np?.primary ?: e.name)
+        val chips = if (e.isDir) {
+            listOfNotNull(e.mtime?.let { fmtDate(it) })
+        } else {
+            listOfNotNull(if (isVid) resFor(e.name) else null, e.size?.let { fmtSize(it) }, if (isVid) encodingOf(e.name) else null)
+        }
+        val thumb = when {
+            e.isDir -> rememberFolderThumb(serverId, path + e.name)
+            isVid -> folderImageUrl
+            else -> null
+        }
+        BrowseGridCard(
+            entry = e,
+            posterSeed = e.name,
+            label = label,
+            chips = chips,
+            watched = isVid && isWatched(key, e.durSec),
+            pct = pct,
+            imageModel = thumb ?: if (e.isDir && path.isEmpty()) xyz.devnerd.anmediaplayer.ui.components.categoryCover(e.name) else null,
+            onClick = { open(e) },
+            onLongClick = if (e.isDir) ({ pinFolder(e) }) else ({ menuFor = e; menuPath = path }),
+            onMenu = if (!e.isDir) ({ menuFor = e; menuPath = path }) else null,
+            pinned = e.isDir && isBookmarked(serverId, path + e.name),
+            metaName = metaNameFor(e),
+        )
+    }
+    val listAdReady = xyz.devnerd.anmediaplayer.ads.rememberAdLoaded(xyz.devnerd.anmediaplayer.ads.AdSlot.BROWSER_ITEM)
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -294,7 +353,9 @@ fun BrowserScreen(
             }
         },
     ) { inner ->
-        Column(Modifier.fillMaxSize().padding(inner).nestedScroll(navScroll)) {
+        // Top only: the app's bottom NavigationBar already pads for the system bar — a second
+        // bottom inset left an empty band under the pinned ad strip.
+        Column(Modifier.fillMaxSize().padding(top = inner.calculateTopPadding()).nestedScroll(navScroll)) {
             if (navPattern == NavPattern.BREADCRUMB && !searching) {
                 Breadcrumb(serverName = server?.name ?: "", path = path, onJump = { i -> onOpenFolder(serverId, path.take(i)) })
             }
@@ -321,32 +382,17 @@ fun BrowserScreen(
                 entries.isEmpty() -> EmptyState(searching = query.isNotBlank())
                 !grid -> LazyColumn(state = listState, contentPadding = PaddingValues(start = if (isTv) 32.dp else 8.dp, end = if (isTv) 32.dp else 8.dp, top = 2.dp, bottom = if (isTv) 56.dp else 24.dp)) {
                     if (showHero) item { MediaHero(folderImageUrl, title, heroSub, path.lastOrNull() ?: title) }
-                    items(entries.filter { !(showHero && it.name == coverEntry?.name) }, key = { it.name }) { e ->
-                        val key = progressKey(serverId, path, e.name)
-                        val isVid = e.type == EntryType.VIDEO
-                        val pct = if (isVid && e.durSec != null) getProgress(key).toFloat() / e.durSec * 100 else 0f
-                        val artSeed = if (isVid) e.name else null
-                        val thumb = when {
-                            e.isDir -> rememberFolderThumb(serverId, path + e.name)
-                            isVid -> folderImageUrl
-                            e.type == EntryType.IMAGE -> MediaRepo.fileUrl(serverId, path, e.name)
-                            else -> null
-                        }
-                        BrowseListRow(
-                            entry = e,
-                            meta = fileMeta(e),
-                            artSeed = artSeed,
-                            thumbModel = thumb ?: if (e.isDir && path.isEmpty()) xyz.devnerd.anmediaplayer.ui.components.categoryCover(e.name) else null,
-                            watched = isVid && isWatched(key, e.durSec),
-                            pct = pct,
-                            res = if (isVid) resFor(e.name) else null,
-                            onClick = { open(e) },
-                            onMenu = { menuFor = e; menuPath = path },
-                            onLongClick = if (e.isDir) ({ pinFolder(e) }) else null,
-                            pinned = e.isDir && isBookmarked(serverId, path + e.name),
-                            metaName = metaNameFor(e),
+                    val listEntries = entries.filter { !(showHero && it.name == coverEntry?.name) }
+                    // Native ad in 2nd position: first entry, ad, then the rest.
+                    items(listEntries.take(1), key = { it.name }) { e -> listRow(e) }
+                    if (listEntries.isNotEmpty() && listAdReady) item(key = "\u0000ad") {
+                        xyz.devnerd.anmediaplayer.ads.NativeAdSlot(
+                            xyz.devnerd.anmediaplayer.ads.AdSlot.BROWSER_ITEM,
+                            xyz.devnerd.anmediaplayer.ads.AdStyle.ROW,
+                            Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         )
                     }
+                    items(listEntries.drop(1), key = { it.name }) { e -> listRow(e) }
                 }
                 // TV is wide → more columns + overscan-safe padding so the last
                 // row clears the screen edge.
@@ -358,40 +404,26 @@ fun BrowserScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     if (showHero) item(span = { GridItemSpan(maxLineSpan) }) { MediaHero(folderImageUrl, title, heroSub, path.lastOrNull() ?: title) }
-                    items(gridEntries, key = { it.name }) { e ->
-                        val key = progressKey(serverId, path, e.name)
-                        val isVid = e.type == EntryType.VIDEO
-                        val pct = if (isVid && e.durSec != null) getProgress(key).toFloat() / e.durSec * 100 else 0f
-                        val np = if (isVid) prettyName(e.name) else null
-                        val label = if (e.isDir) cleanTitle(e.name) else (np?.primary ?: e.name)
-                        val chips = if (e.isDir) {
-                            listOfNotNull(e.mtime?.let { fmtDate(it) })
-                        } else {
-                            listOfNotNull(if (isVid) resFor(e.name) else null, e.size?.let { fmtSize(it) }, if (isVid) encodingOf(e.name) else null)
-                        }
-                        val thumb = when {
-                            e.isDir -> rememberFolderThumb(serverId, path + e.name)
-                            isVid -> folderImageUrl
-                            else -> null
-                        }
-                        BrowseGridCard(
-                            entry = e,
-                            posterSeed = e.name,
-                            label = label,
-                            chips = chips,
-                            watched = isVid && isWatched(key, e.durSec),
-                            pct = pct,
-                            imageModel = thumb ?: if (e.isDir && path.isEmpty()) xyz.devnerd.anmediaplayer.ui.components.categoryCover(e.name) else null,
-                            onClick = { open(e) },
-                            onLongClick = if (e.isDir) ({ pinFolder(e) }) else ({ menuFor = e; menuPath = path }),
-                            onMenu = if (!e.isDir) ({ menuFor = e; menuPath = path }) else null,
-                            pinned = e.isDir && isBookmarked(serverId, path + e.name),
-                            metaName = metaNameFor(e),
+                    items(gridEntries.take(1), key = { it.name }) { e -> gridCell(e) }
+                    // Native ad in the 2nd cell — only once loaded, so the grid never shows a hole.
+                    if (gridEntries.isNotEmpty() && listAdReady) item(key = "\u0000ad") {
+                        xyz.devnerd.anmediaplayer.ads.NativeAdSlot(
+                            xyz.devnerd.anmediaplayer.ads.AdSlot.BROWSER_ITEM,
+                            xyz.devnerd.anmediaplayer.ads.AdStyle.TILE,
+                            Modifier.fillMaxWidth(),
                         )
                     }
+                    items(gridEntries.drop(1), key = { it.name }) { e -> gridCell(e) }
                 }
             }
             }
+            // Small native ad pinned under the list/grid, always visible while browsing.
+            xyz.devnerd.anmediaplayer.ads.NativeAdSlot(
+                xyz.devnerd.anmediaplayer.ads.AdSlot.BROWSER_BAR,
+                xyz.devnerd.anmediaplayer.ads.AdStyle.BAR,
+                Modifier.fillMaxWidth(),
+                colors = xyz.devnerd.anmediaplayer.ads.AdColors.from(MaterialTheme.colorScheme, MaterialTheme.colorScheme.surfaceContainer),
+            )
         }
     }
 

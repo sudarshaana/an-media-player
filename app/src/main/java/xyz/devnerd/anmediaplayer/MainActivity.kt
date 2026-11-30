@@ -54,6 +54,11 @@ class MainActivity : AppCompatActivity() {
             val lockState = AppLock.state
             val covered = lockState != AppLock.State.UNLOCKED
 
+            // Consent form + ads SDK start only once the app is open (never over the lock screen).
+            LaunchedEffect(lockState) {
+                if (lockState == AppLock.State.UNLOCKED) xyz.devnerd.anmediaplayer.ads.Ads.start(this@MainActivity, isTvDevice())
+            }
+
             // With App lock on, keep app content out of the Recents thumbnail (Android 13+).
             LaunchedEffect(settings.appLock) {
                 if (android.os.Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!settings.appLock)

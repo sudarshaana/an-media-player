@@ -158,3 +158,39 @@ AdMob eCPM per unit. If retention falls by more than 5 %, remove P4 first.
 2. Is the Supporter purchase wanted, and at what price?
 3. Is P5 (rewarded download speed) wanted?
 4. Is the app already linked to an AdMob account and a Firebase project?
+
+---
+
+## 9. Implemented (test ads)
+
+Built on 2026-11-30 with Google's test ad IDs and checked on a OnePlus 9. AdMob's native ad
+validator reported "No implementation issues found" on every slot.
+
+| Slot | Where | Style |
+|---|---|---|
+| P1 `HOME` | Home, between Continue watching and Bookmarks (hidden on the empty first-run screen) | Card: media + icon, headline, button |
+| `BROWSER_ITEM` | Browser list (row) and grid (one 2:3 cell), 2nd position. The grid cell is added only once an ad has loaded | Row / Tile |
+| `BROWSER_BAR` | Pinned under the browser list/grid | Bar |
+| `DOWNLOADS_ITEM` | Downloads list, 2nd position (needs ≥ 1 item) | Row |
+| `DOWNLOADS_BAR` | Pinned at the bottom of Files (both tabs) | Bar |
+| `PLAYER_PAUSE` | Centre of the player while paused (after 0.6 s). Prev/-10/Play/+10/Next move beside the seek bar; ✕ closes it until the next pause. Not in Cinema layout, PiP, lock, TV | Card |
+| P4 `PlayerExitAd` | Interstitial on closing the player: ≥ 10 min watched since the last one, ≥ 30 min apart, ≤ 3/day, never between episodes. Debug: 30 s watched, 1 min apart | Interstitial |
+
+Code: `app/src/main/java/xyz/devnerd/anmediaplayer/ads/` (`Ads`, `NativeAds`, `NativeAdSlot`, `PlayerExitAd`).
+Consent: UMP runs once App lock is open; "Ad privacy choices" appears in Settings when required.
+
+### Adding the real IDs
+
+Debug builds always use test IDs. Release builds read these from `local.properties`
+and fall back to the test IDs for any that are missing:
+
+```properties
+admob.appId=ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY
+admob.nativeHome=ca-app-pub-XXXXXXXXXXXXXXXX/1111111111
+admob.nativeBrowser=ca-app-pub-XXXXXXXXXXXXXXXX/2222222222
+admob.nativeDownloads=ca-app-pub-XXXXXXXXXXXXXXXX/3333333333
+admob.nativePlayer=ca-app-pub-XXXXXXXXXXXXXXXX/4444444444
+admob.interstitial=ca-app-pub-XXXXXXXXXXXXXXXX/5555555555
+```
+
+Not done yet: §0 policy decision, privacy policy and Data safety updates, `app-ads.txt`, the Supporter purchase.

@@ -116,6 +116,33 @@ fun DownloadsScreen(
 
     val shown = items.asReversed().filter { filter.match(it.state) }
 
+    // Row body, shared by the downloads before and after the in-list ad.
+    val downloadRow: @Composable (Download) -> Unit = { d ->
+        DownloadRow(
+            d,
+            onPlay = { onPlay(d) },
+            menuExpanded = menuFor?.id == d.id,
+            onMore = { menuFor = d },
+            onDismissMenu = { menuFor = null },
+            onPause = { DownloadsStore.pause(d.id); menuFor = null },
+            onResume = { DownloadsStore.resume(d.id); menuFor = null },
+            onRestart = { DownloadsStore.restart(ctx, d.id); menuFor = null },
+            onInfo = { infoFor = d; menuFor = null },
+            onShare = {
+                menuFor = null
+                d.localUri?.let { localUri ->
+                    val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                        type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(d.file.substringAfterLast('.', "")) ?: "video/*"
+                        putExtra(android.content.Intent.EXTRA_STREAM, shareUriFor(ctx, localUri))
+                        addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    ctx.startActivity(android.content.Intent.createChooser(send, "Share ${d.title}"))
+                }
+            },
+            onRemove = { removing = d; menuFor = null },
+        )
+    }
+
     Scaffold(
         modifier = modifier.fillMaxSize(),
         topBar = {
@@ -173,7 +200,7 @@ fun DownloadsScreen(
                 DlTab.entries.forEach { t -> Tab(selected = t == tab, onClick = { tab = t }, text = { Text(t.label) }) }
             }
             when (tab) {
-                DlTab.DOWNLOADS -> LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
+                DlTab.DOWNLOADS -> LazyColumn(modifier = Modifier.weight(1f), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
                     item {
                         LazyRow(contentPadding = PaddingValues(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             items(DlFilter.entries.size) { i ->
@@ -192,35 +219,27 @@ fun DownloadsScreen(
                             }
                         }
                     } else {
-                        items(shown, key = { it.id }) { d ->
-                            DownloadRow(
-                                d,
-                                onPlay = { onPlay(d) },
-                                menuExpanded = menuFor?.id == d.id,
-                                onMore = { menuFor = d },
-                                onDismissMenu = { menuFor = null },
-                                onPause = { DownloadsStore.pause(d.id); menuFor = null },
-                                onResume = { DownloadsStore.resume(d.id); menuFor = null },
-                                onRestart = { DownloadsStore.restart(ctx, d.id); menuFor = null },
-                                onInfo = { infoFor = d; menuFor = null },
-                                onShare = {
-                                    menuFor = null
-                                    d.localUri?.let { localUri ->
-                                        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
-                                            type = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(d.file.substringAfterLast('.', "")) ?: "video/*"
-                                            putExtra(android.content.Intent.EXTRA_STREAM, shareUriFor(ctx, localUri))
-                                            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                        }
-                                        ctx.startActivity(android.content.Intent.createChooser(send, "Share ${d.title}"))
-                                    }
-                                },
-                                onRemove = { removing = d; menuFor = null },
+                        // Native ad in 2nd position (after the first download).
+                        items(shown.take(1), key = { it.id }) { d -> downloadRow(d) }
+                        item(key = "\u0000ad") {
+                            xyz.devnerd.anmediaplayer.ads.NativeAdSlot(
+                                xyz.devnerd.anmediaplayer.ads.AdSlot.DOWNLOADS_ITEM,
+                                xyz.devnerd.anmediaplayer.ads.AdStyle.ROW,
+                                Modifier.fillMaxWidth().padding(vertical = 4.dp),
                             )
                         }
+                        items(shown.drop(1), key = { it.id }) { d -> downloadRow(d) }
                     }
                 }
-                DlTab.LOCAL -> LocalFilesTab(modifier = Modifier.fillMaxSize(), onPlay = onPlayLocal, query = localQuery, sortBy = localSortBy, asc = localAsc)
+                DlTab.LOCAL -> LocalFilesTab(modifier = Modifier.weight(1f).fillMaxSize(), onPlay = onPlayLocal, query = localQuery, sortBy = localSortBy, asc = localAsc)
             }
+            // Small native ad pinned to the bottom of Files, always visible.
+            xyz.devnerd.anmediaplayer.ads.NativeAdSlot(
+                xyz.devnerd.anmediaplayer.ads.AdSlot.DOWNLOADS_BAR,
+                xyz.devnerd.anmediaplayer.ads.AdStyle.BAR,
+                Modifier.fillMaxWidth(),
+                colors = xyz.devnerd.anmediaplayer.ads.AdColors.from(MaterialTheme.colorScheme, MaterialTheme.colorScheme.surfaceContainer),
+            )
         }
     }
 

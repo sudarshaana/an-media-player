@@ -149,11 +149,18 @@ fun PlayerHost(request: PlaybackRequest, settings: AppSettings, onClose: () -> U
         android.widget.Toast.makeText(context, result.toastText(), android.widget.Toast.LENGTH_SHORT).show()
     }) else null
 
+    // P4: leaving the player (back, close, end panel) may show the exit ad. Episode changes and
+    // autoplay go through goTo(), never here, so nothing interrupts a binge.
+    val closeWithAd: () -> Unit = {
+        xyz.devnerd.anmediaplayer.ads.PlayerExitAd.maybeShow(activity)
+        onClose()
+    }
+
     Box(Modifier.fillMaxSize().background(Color.Black)) {
         when {
             ended -> EndPanel(
                 finishedFile = file, nextFile = nextEp?.file, autoPlay = settings.autoPlayNext,
-                onNext = { goTo(nextEp) }, onRestart = { ended = false; restartToken++ }, onBack = onClose, onClose = onClose,
+                onNext = { goTo(nextEp) }, onRestart = { ended = false; restartToken++ }, onBack = closeWithAd, onClose = closeWithAd,
             )
             else -> key(curKeyPath, file, restartToken) {
                 PlayerScreen(
@@ -174,7 +181,7 @@ fun PlayerHost(request: PlaybackRequest, settings: AppSettings, onClose: () -> U
                     onSelectIndex = { i -> goTo(playlist.getOrNull(i)) },
                     onPrev = { goTo(prevEp) },
                     onNext = { goTo(nextEp) },
-                    onClose = onClose,
+                    onClose = closeWithAd,
                     onEnded = { ended = true },
                     onDownload = downloadAction,
                     saveProgress = { pos, dur -> AppRepo.saveProgress(request.serverId, curPath, file, pos, dur, System.currentTimeMillis(), coverUrl) },

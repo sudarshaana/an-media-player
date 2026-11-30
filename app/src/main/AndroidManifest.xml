@@ -31,6 +31,17 @@
         android:usesCleartextTraffic="true"
         android:banner="@drawable/tv_banner"
         android:theme="@style/Theme.AnMediaPlayer">
+        <!-- AdMob app ID: test ID in debug, real one from local.properties (admob.appId) in release. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.APPLICATION_ID"
+            android:value="${admobAppId}" />
+        <!-- Ads load after consent, not at app start. -->
+        <meta-data
+            android:name="com.google.android.gms.ads.flag.OPTIMIZE_INITIALIZATION"
+            android:value="true" />
+        <meta-data
+            android:name="com.google.android.gms.ads.flag.OPTIMIZE_AD_LOADING"
+            android:value="true" />
         <meta-data
             android:name="com.google.android.gms.cast.framework.OPTIONS_PROVIDER_CLASS_NAME"
             android:value="xyz.devnerd.anmediaplayer.CastOptionsProvider" />

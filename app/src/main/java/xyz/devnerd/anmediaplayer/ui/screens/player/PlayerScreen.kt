@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -76,6 +77,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -383,6 +385,8 @@ fun PlayerScreen(
             }
             // While the resume pill is offered, don't overwrite the saved position.
             if (resumeOffer == null) saveProgress(time.toInt(), duration)
+            // Real watch time gates the exit ad (P4): only after the user actually watched.
+            if (playing && !buffering) xyz.devnerd.anmediaplayer.ads.PlayerExitAd.addWatched(500)
             delay(500)
         }
     }
@@ -399,6 +403,29 @@ fun PlayerScreen(
             runCatching { activity.enterPictureInPictureMode(params) }
         }
     }
+
+    // ── Pause ad: native card shown while the user has the video paused ──
+    // Not on TV (no ads), in PiP (window too small), when locked, or in Cinema (video is a strip).
+    androidx.compose.ui.platform.LocalConfiguration.current // recompose on PiP enter/exit
+    val inPip = activity?.isInPictureInPictureMode == true
+    val pauseAdLoaded = xyz.devnerd.anmediaplayer.ads.rememberAdLoaded(xyz.devnerd.anmediaplayer.ads.AdSlot.PLAYER_PAUSE)
+    var pauseAdDismissed by remember { mutableStateOf(false) }
+    var pausedSettled by remember { mutableStateOf(false) }
+    LaunchedEffect(playing, buffering) {
+        pausedSettled = false
+        if (playing) {
+            pauseAdDismissed = false
+            // Fetch a fresh ad while playing, so the next pause doesn't reuse an old one.
+            xyz.devnerd.anmediaplayer.ads.NativeAds.ensure(context, xyz.devnerd.anmediaplayer.ads.AdSlot.PLAYER_PAUSE)
+        } else if (!buffering) {
+            delay(600) // a quick pause/play tap shouldn't flash an ad
+            pausedSettled = true
+        }
+    }
+    // Preload the exit ad while watching, so closing never waits on the network.
+    LaunchedEffect(Unit) { xyz.devnerd.anmediaplayer.ads.PlayerExitAd.preload(context) }
+    val showPauseAd = pauseAdLoaded && pausedSettled && !pauseAdDismissed && !isTv && !inPip && !locked && layout != PlayerLayout.CINEMA &&
+        playerError == null && sheet == null && !showPlaylist && !showInfo
 
     fun poke() { showUI = true; uiPoke++ }
     fun seekBy(d: Int) { val p = active(); p.seekTo((p.currentPosition + d * 1000L).coerceAtLeast(0)) }
@@ -749,7 +776,7 @@ fun PlayerScreen(
             }
         }
         if (!minimal) {
-            AnimatedVisibility(showUI, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.Center)) {
+            AnimatedVisibility(showUI && !showPauseAd, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.align(Alignment.Center)) {
                 CenterTransport(playing, hasPrev, hasNext, onPrev, onNext, onSeek = { seekBy(it) }, onToggle = { togglePlay() }, playFocus = playFocus)
             }
         }
@@ -769,7 +796,35 @@ fun PlayerScreen(
                     playing = playing, subOn = subIndex > 0, speed = speed,
                     onScrub = { f -> scrubbing = true; time = f * duration }, onScrubEnd = { active().seekTo((time * 1000).toLong()); scrubbing = false; poke() },
                     onToggle = { togglePlay() }, onSheet = { sheet = it },
+                    // Pause ad takes the centre → transport moves down beside the seek bar.
+                    compactTransport = if (showPauseAd && !minimal) ({
+                        CompactTransport(playing, hasPrev, hasNext, onPrev, onNext, onSeek = { seekBy(it) }, onToggle = { togglePlay() })
+                    }) else null,
                 )
+            }
+        }
+
+        if (showPauseAd) {
+            Row(
+                Modifier.align(Alignment.Center).padding(top = 52.dp, bottom = 76.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                // Always-dark card: the player is black in both app themes.
+                val cs = MaterialTheme.colorScheme
+                xyz.devnerd.anmediaplayer.ads.NativeAdSlot(
+                    xyz.devnerd.anmediaplayer.ads.AdSlot.PLAYER_PAUSE,
+                    xyz.devnerd.anmediaplayer.ads.AdStyle.CARD,
+                    Modifier.width(300.dp),
+                    colors = xyz.devnerd.anmediaplayer.ads.AdColors.from(cs, Color.Black.copy(alpha = 0.85f)).copy(
+                        onContainer = Color.White.toArgb(),
+                        onContainerVariant = Color.White.copy(alpha = 0.7f).toArgb(),
+                        media = Color.Black.toArgb(),
+                    ),
+                )
+                IconButton(
+                    onClick = { pauseAdDismissed = true },
+                    modifier = Modifier.padding(start = 4.dp).size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
+                ) { Icon(Icons.Outlined.Close, "Close ad", tint = Color.White, modifier = Modifier.size(20.dp)) }
             }
         }
 
@@ -941,7 +996,7 @@ private fun SeekButton(forward: Boolean, tint: Color, iconSize: Dp, onSeek: (Int
 @Composable
 fun Scrubber(time: Float, duration: Int, pct: Float, buffered: Float, scrubbing: Boolean, onDark: Color, cinema: Boolean, onScrub: (Float) -> Unit, onScrubEnd: () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(fmtDur(time.toInt()), style = MaterialTheme.typography.labelMedium, color = onDark, modifier = Modifier.width(44.dp))
+        Text(fmtDur(time.toInt()), style = MaterialTheme.typography.labelMedium, color = onDark, maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 44.dp))
         BoxWithConstraints(
             Modifier.weight(1f).height(28.dp)
                 .pointerInput(duration) {
@@ -959,7 +1014,8 @@ fun Scrubber(time: Float, duration: Int, pct: Float, buffered: Float, scrubbing:
                 Box(Modifier.size(if (scrubbing) 20.dp else 14.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary))
             }
         }
-        Text(fmtDur(duration), style = MaterialTheme.typography.labelMedium, color = if (cinema) MaterialTheme.colorScheme.onSurfaceVariant else Color.White.copy(alpha = 0.75f), modifier = Modifier.width(44.dp))
+        // widthIn, not width: "2:35:37" doesn't fit 44dp and wrapped onto two lines.
+        Text(fmtDur(duration), style = MaterialTheme.typography.labelMedium, color = if (cinema) MaterialTheme.colorScheme.onSurfaceVariant else Color.White.copy(alpha = 0.75f), maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 44.dp))
     }
 }
 
@@ -968,6 +1024,7 @@ private fun BottomControls(
     minimal: Boolean, time: Float, duration: Int, pct: Float, buffered: Float, scrubbing: Boolean,
     playing: Boolean, subOn: Boolean, speed: Float,
     onScrub: (Float) -> Unit, onScrubEnd: () -> Unit, onToggle: () -> Unit, onSheet: (PlayerSheet) -> Unit,
+    compactTransport: (@Composable () -> Unit)? = null,
 ) {
     Column(
         Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f))))
@@ -982,7 +1039,31 @@ private fun BottomControls(
                 IconButton(onClick = {}) { Icon(Icons.Outlined.Fullscreen, "Fullscreen", tint = Color.White) }
             }
         }
-        Scrubber(time, duration, pct, buffered, scrubbing, Color.White, cinema = false, onScrub = onScrub, onScrubEnd = onScrubEnd)
+        if (compactTransport != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                compactTransport()
+                Box(Modifier.weight(1f).padding(start = 8.dp)) {
+                    Scrubber(time, duration, pct, buffered, scrubbing, Color.White, cinema = false, onScrub = onScrub, onScrubEnd = onScrubEnd)
+                }
+            }
+        } else {
+            Scrubber(time, duration, pct, buffered, scrubbing, Color.White, cinema = false, onScrub = onScrub, onScrubEnd = onScrubEnd)
+        }
+    }
+}
+
+/** Prev / -10 / play / +10 / next in one row — used beside the seek bar while the pause ad fills the centre. */
+@Composable
+private fun CompactTransport(playing: Boolean, hasPrev: Boolean, hasNext: Boolean, onPrev: () -> Unit, onNext: () -> Unit, onSeek: (Int) -> Unit, onToggle: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onPrev, enabled = hasPrev) { Icon(Icons.Filled.SkipPrevious, "Previous", tint = if (hasPrev) Color.White else Color.White.copy(alpha = 0.35f), modifier = Modifier.size(24.dp)) }
+        SeekButton(forward = false, tint = Color.White, iconSize = 24.dp, onSeek = onSeek)
+        Box(
+            Modifier.size(48.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.16f)).border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape).clickable { onToggle() },
+            contentAlignment = Alignment.Center,
+        ) { Icon(if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow, "Play/Pause", tint = Color.White, modifier = Modifier.size(28.dp)) }
+        SeekButton(forward = true, tint = Color.White, iconSize = 24.dp, onSeek = onSeek)
+        IconButton(onClick = onNext, enabled = hasNext) { Icon(Icons.Filled.SkipNext, "Next", tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.35f), modifier = Modifier.size(24.dp)) }
     }
 }
 

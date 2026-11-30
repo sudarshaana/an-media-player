@@ -193,6 +193,16 @@ fun SettingsScreen(settings: AppSettings, actions: SettingsActions, modifier: Mo
                     ) {
                         Switch(checked = settings.shareServers, onCheckedChange = actions.onShareServers)
                     }
+                    // Required by the consent form where the law asks for it (EEA/UK): change ad consent later.
+                    if (xyz.devnerd.anmediaplayer.ads.Ads.privacyOptionsRequired) {
+                        Div()
+                        RowInline(
+                            Icons.Outlined.Shield,
+                            "Ad privacy choices",
+                            "Change how ads use your data",
+                            onClick = { (ctx as? android.app.Activity)?.let { xyz.devnerd.anmediaplayer.ads.Ads.showPrivacyOptions(it) } },
+                        ) {}
+                    }
                 }
             }
             item {

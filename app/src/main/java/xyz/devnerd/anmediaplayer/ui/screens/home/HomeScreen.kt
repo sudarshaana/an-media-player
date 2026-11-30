@@ -124,6 +124,15 @@ fun HomeScreen(
             }
         }
 
+        // P1: one native card between the shelves (not on the empty first-run screen).
+        if (servers.isNotEmpty()) {
+            xyz.devnerd.anmediaplayer.ads.NativeAdSlot(
+                xyz.devnerd.anmediaplayer.ads.AdSlot.HOME,
+                xyz.devnerd.anmediaplayer.ads.AdStyle.CARD,
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
+            )
+        }
+
         if (bookmarks.isNotEmpty()) {
             SectionHead(
                 "Bookmarks",

@@ -38,8 +38,27 @@ android {
         )
     }
 
+    // AdMob: debug builds always use Google's test IDs (real ads on a dev device count as
+    // invalid traffic). Release reads the real IDs from local.properties (admob.*), falling
+    // back to the test IDs until they're added.
+    val testAds = mapOf(
+        "appId" to "ca-app-pub-3940256099942544~3347511713",
+        "native" to "ca-app-pub-3940256099942544/2247696110",
+        "interstitial" to "ca-app-pub-3940256099942544/1033173712",
+    )
+    fun com.android.build.api.dsl.ApplicationBuildType.admob(real: Boolean) {
+        fun id(key: String, test: String) = if (real) localProps.getProperty("admob.$key", test) else test
+        manifestPlaceholders["admobAppId"] = id("appId", testAds.getValue("appId"))
+        listOf("nativeHome", "nativeBrowser", "nativeDownloads", "nativePlayer").forEach { k ->
+            buildConfigField("String", "ADMOB_${k.replace(Regex("([A-Z])"), "_$1").uppercase()}", "\"${id(k, testAds.getValue("native"))}\"")
+        }
+        buildConfigField("String", "ADMOB_INTERSTITIAL", "\"${id("interstitial", testAds.getValue("interstitial"))}\"")
+    }
+
     buildTypes {
+        debug { admob(real = false) }
         release {
+            admob(real = true)
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -78,6 +97,8 @@ dependencies {
     implementation(libs.androidx.mediarouter)
     implementation(libs.androidx.appcompat)
     implementation(libs.androidx.biometric)
+    implementation(libs.play.services.ads)
+    implementation(libs.ump)
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
