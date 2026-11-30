@@ -63,6 +63,18 @@ enum class ResumeBehavior(val key: String, val label: String) {
     }
 }
 
+/** How long the app may sit in the background before App lock asks again. */
+enum class LockDelay(val key: String, val label: String, val ms: Long) {
+    IMMEDIATE("immediate", "Now", 0L),
+    ONE_MIN("1m", "1 min", 60_000L),
+    FIVE_MIN("5m", "5 min", 5 * 60_000L),
+    FIFTEEN_MIN("15m", "15 min", 15 * 60_000L);
+
+    companion object {
+        fun fromKey(key: String?): LockDelay = entries.firstOrNull { it.key == key } ?: IMMEDIATE
+    }
+}
+
 /** Resolved, persisted user preferences read at the app root. */
 data class AppSettings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -76,6 +88,9 @@ data class AppSettings(
     val keepScreenOn: Boolean = true,
     val wifiOnly: Boolean = true,
     val appLock: Boolean = false,
+    val appLockDelay: LockDelay = LockDelay.IMMEDIATE,
+    /** Default for "share this server" when saving one. Off: nothing leaves the device unless asked. */
+    val shareServers: Boolean = false,
     /** SAF tree URI for downloads. Null = app private storage. */
     val downloadDir: String? = null,
     /** Last-used directory sort. Default: newest first. */
@@ -101,6 +116,8 @@ class SettingsRepository(private val context: Context) {
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only")
         val APP_LOCK = booleanPreferencesKey("app_lock")
+        val APP_LOCK_DELAY = stringPreferencesKey("app_lock_delay")
+        val SHARE_SERVERS = booleanPreferencesKey("share_servers")
         val DOWNLOAD_DIR = stringPreferencesKey("download_dir")
         val SORT_KEY = stringPreferencesKey("sort_key")
         val SORT_ASC = booleanPreferencesKey("sort_asc")
@@ -120,6 +137,8 @@ class SettingsRepository(private val context: Context) {
             keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: true,
             wifiOnly = prefs[Keys.WIFI_ONLY] ?: true,
             appLock = prefs[Keys.APP_LOCK] ?: false,
+            appLockDelay = LockDelay.fromKey(prefs[Keys.APP_LOCK_DELAY]),
+            shareServers = prefs[Keys.SHARE_SERVERS] ?: false,
             downloadDir = prefs[Keys.DOWNLOAD_DIR],
             sortKey = prefs[Keys.SORT_KEY] ?: "date",
             sortAsc = prefs[Keys.SORT_ASC] ?: false,
@@ -169,6 +188,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAppLock(on: Boolean) {
         context.dataStore.edit { it[Keys.APP_LOCK] = on }
+    }
+
+    suspend fun setAppLockDelay(delay: LockDelay) {
+        context.dataStore.edit { it[Keys.APP_LOCK_DELAY] = delay.key }
+    }
+
+    suspend fun setShareServers(on: Boolean) {
+        context.dataStore.edit { it[Keys.SHARE_SERVERS] = on }
     }
 
     suspend fun setDownloadDir(uri: String?) {

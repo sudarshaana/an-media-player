@@ -32,6 +32,8 @@ import androidx.compose.material.icons.outlined.PlayCircle
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Timer
+import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -56,6 +58,8 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
 import xyz.devnerd.anmediaplayer.settings.AppSettings
 import xyz.devnerd.anmediaplayer.settings.BrowseView
+import xyz.devnerd.anmediaplayer.settings.LockDelay
+import xyz.devnerd.anmediaplayer.security.AppLock
 import xyz.devnerd.anmediaplayer.settings.NavPattern
 import xyz.devnerd.anmediaplayer.settings.PlayerLayout
 import xyz.devnerd.anmediaplayer.settings.ResumeBehavior
@@ -76,6 +80,8 @@ data class SettingsActions(
     val onKeepScreenOn: (Boolean) -> Unit = {},
     val onWifiOnly: (Boolean) -> Unit = {},
     val onAppLock: (Boolean) -> Unit = {},
+    val onAppLockDelay: (LockDelay) -> Unit = {},
+    val onShareServers: (Boolean) -> Unit = {},
     val onDownloadDir: (String?) -> Unit = {},
     val onSetSort: (String, Boolean) -> Unit = { _, _ -> },
     val onBrowserTipsSeen: () -> Unit = {},
@@ -147,6 +153,45 @@ fun SettingsScreen(settings: AppSettings, actions: SettingsActions, modifier: Mo
                 SettingGroup("DOWNLOADS & DATA") {
                     RowInline(Icons.Outlined.Download, "Download location", downloadDirLabel(settings.downloadDir), onClick = { pickDir.launch(null) }) {
                         Icon(Icons.Outlined.ChevronRight, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Div()
+                    RowInline(Icons.Outlined.Wifi, "Download on Wi-Fi only", "Wait for Wi-Fi instead of using mobile data") {
+                        Switch(checked = settings.wifiOnly, onCheckedChange = actions.onWifiOnly)
+                    }
+                }
+            }
+            item {
+                SettingGroup("SECURITY & PRIVACY") {
+                    RowInline(Icons.Outlined.Lock, "App lock", "Fingerprint, face or screen lock") {
+                        Switch(
+                            checked = settings.appLock,
+                            onCheckedChange = { want ->
+                                val act = ctx as? androidx.fragment.app.FragmentActivity ?: return@Switch
+                                if (!AppLock.canAuthenticate(act)) {
+                                    android.widget.Toast.makeText(act, "Set up a screen lock or fingerprint in phone settings first", android.widget.Toast.LENGTH_LONG).show()
+                                    return@Switch
+                                }
+                                // Confirm it's the owner both ways: proves the lock works before relying on it,
+                                // and stops someone holding an unlocked phone from just switching it off.
+                                AppLock.authenticate(act, if (want) "Turn on App lock" else "Turn off App lock") { ok ->
+                                    if (ok) actions.onAppLock(want)
+                                }
+                            },
+                        )
+                    }
+                    if (settings.appLock) {
+                        Div()
+                        RowBelow(Icons.Outlined.Timer, "Lock after leaving the app") {
+                            Seg(LockDelay.entries.map { it to it.label }, settings.appLockDelay, actions.onAppLockDelay, Modifier.fillMaxWidth())
+                        }
+                    }
+                    Div()
+                    RowInline(
+                        Icons.Outlined.Shield,
+                        "Share servers I add",
+                        "Suggest them to others on your ISP. Servers with a sign-in or a home-network address are never shared.",
+                    ) {
+                        Switch(checked = settings.shareServers, onCheckedChange = actions.onShareServers)
                     }
                 }
             }

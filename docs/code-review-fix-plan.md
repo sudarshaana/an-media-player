@@ -58,14 +58,22 @@ privacy · **P2** performance · **P3** polish / hygiene.
 
 ## Batch 2: Security and privacy (P0/P1)
 
-### 2.1 WebView sends server credentials to any host (P0) ☐
+**Done 2026-11-30, verified on S23.** Deviations from the plan, by decision ("flexible but safe"):
+- 2.2: Settings ▸ "Share servers I add" (default off) + per-server switch on Connect. Always blocked: sign-in servers, credentials in URL, 192.168/16, loopback, link-local, single-label / .local/.lan hosts. 10/8 and 172.16/12 stay shareable (ISP/BDIX servers live there). Suggested-catalog adds never re-submit. ip-api.com (HTTP) replaced by ipapi.co (HTTPS).
+- 2.3: no backup exclusion. Passwords are AES-GCM with a non-exportable Keystore key, so backups carry only ciphertext (restored elsewhere → password must be re-entered); servers/bookmarks/progress still back up. Plaintext from older builds migrates on first launch (verified: old build → plaintext, new build → `enc:v1:`, decrypts in Edit). Also fixed: JSON null stored as the string "null" for user/password.
+- 2.4: fallback removed; key comes from `local.properties`. **Key still needs rotating** (in git history).
+- 2.5: built. Settings ▸ App lock (fingerprint/face/PIN via BiometricPrompt; turning on *and* off needs auth), "Lock after leaving" Now/1/5/15 min, 2-min grace for our own pickers, fails closed on cold start, content stays composed under the cover (nav/player state survive), Recents thumbnail hidden on Android 13+. If the phone's screen lock is later removed, the lock screen lets the owner in and turns App lock off.
+- Extra: Settings ▸ "Download on Wi-Fi only" switch (setting existed but had no UI, default on). Connect screen no longer claims "DataStore + Tink".
+- 2.1 compile-verified only (needs a 401 server reached through the WebView fallback).
+
+### 2.1 WebView sends server credentials to any host (P0) ☑
 - **Where:** `ui/screens/browser/WebViewBrowserScreen.kt:108`
 - **Problem:** `onReceivedHttpAuthRequest` answers every host with the saved
   server's user/password; wrong credentials loop forever.
 - **Fix:** Only `proceed` when `host` equals the server URL's host, and only once
   per page load (track a flag; second request → `handler.cancel()` + show error).
 
-### 2.2 Saved servers uploaded to the backend without consent (P1) ☐
+### 2.2 Saved servers uploaded to the backend without consent (P1) ☑
 - **Where:** `data/Persistence.kt:117-122`, `data/ServerApi.kt:73`, `data/IspDetector.kt`
 - **Problem:** Every saved server's name, URL and auth flag, plus the user's
   public IP and ISP lookup (ipinfo.io, ip-api.com over plain http), are sent
@@ -78,19 +86,19 @@ privacy · **P2** performance · **P3** polish / hygiene.
   - Switch the ip-api fallback to HTTPS, or drop it.
   - Mention the data flow in the store listing / privacy policy.
 
-### 2.3 Plaintext passwords included in cloud backup (P1) ☐
+### 2.3 Plaintext passwords included in cloud backup (P1) ☑
 - **Where:** `data/Persistence.kt:180`, `res/xml/backup_rules.xml`, `res/xml/data_extraction_rules.xml`
 - **Fix:** Exclude `datastore/repo.preferences_pb` from cloud backup and device
   transfer (both XML files). Encrypt `password` with an Android Keystore AES key
   before writing; migrate existing plaintext values on first load.
 
-### 2.4 Committed OpenSubtitles API key (P1) ☐
+### 2.4 Committed OpenSubtitles API key (P1) ☑
 - **Where:** `app/build.gradle.kts:33`
 - **Fix:** Rotate the key on opensubtitles.com. Default the fallback to `""` so
   the key only comes from `local.properties` / CI secret. (Already in git history,
   so rotation is the real fix.)
 
-### 2.5 App lock setting does nothing (P1) ☐
+### 2.5 App lock setting does nothing (P1) ☑
 - **Where:** `settings/SettingsRepository.kt:78` (`appLock`), no consumer
 - **Fix:** Either implement it (`BiometricPrompt` with device-credential fallback
   on cold start and after N min in background) or hide the toggle until it is.

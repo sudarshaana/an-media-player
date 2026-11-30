@@ -18,7 +18,7 @@ data class IspInfo(
 /**
  * Resolves the user's public-IP → ISP org/ASN. BDIX servers are on-net only, so
  * [asn] is the stable key sent as `isp_asn` to [xyz.devnerd.anmediaplayer.data.ServerApi].
- * Tries ipinfo.io (HTTPS) first, falls back to ip-api.com.
+ * Tries ipinfo.io first, falls back to ipapi.co (both HTTPS).
  */
 object IspDetector {
     private val client = OkHttpClient.Builder()
@@ -48,17 +48,19 @@ object IspDetector {
         }.getOrNull()
     }
 
-    /** ip-api.com/json → { "isp": "...", "org": "...", "as": "AS138296 ...", "query": "1.2.3.4" } */
+    /**
+     * ipapi.co/json (HTTPS) → { "ip": "...", "asn": "AS138296", "org": "Carnival Internet" }.
+     * Replaces ip-api.com, whose free tier is plain HTTP only (IP + ISP would travel unencrypted).
+     */
     private fun ipApi(): IspInfo? {
-        val body = get("http://ip-api.com/json") ?: return null
+        val body = get("https://ipapi.co/json/") ?: return null
         return runCatching {
             val o = JSONObject(body)
-            if (o.optString("status") != "success") return null
-            val isp = o.optString("isp").ifBlank { o.optString("org") }
-            if (isp.isBlank()) return null
-            val asField = o.optString("as")
-            val asn = Regex("^AS\\d+", RegexOption.IGNORE_CASE).find(asField)?.value
-            IspInfo(org = isp, asn = asn, ip = o.optString("query").ifBlank { null }, raw = listOf(isp, asField).filter { it.isNotBlank() }.joinToString(" · "))
+            if (o.optBoolean("error")) return null
+            val org = o.optString("org")
+            if (org.isBlank()) return null
+            val asn = Regex("^AS\\d+", RegexOption.IGNORE_CASE).find(o.optString("asn"))?.value
+            IspInfo(org = org, asn = asn, ip = o.optString("ip").ifBlank { null }, raw = listOfNotNull(asn, org).joinToString(" "))
         }.getOrNull()
     }
 }

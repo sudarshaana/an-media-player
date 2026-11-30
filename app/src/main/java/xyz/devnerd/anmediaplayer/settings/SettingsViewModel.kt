@@ -30,6 +30,8 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
     fun setKeepScreenOn(on: Boolean) = viewModelScope.launch { repo.setKeepScreenOn(on) }
     fun setWifiOnly(on: Boolean) = viewModelScope.launch { repo.setWifiOnly(on) }
     fun setAppLock(on: Boolean) = viewModelScope.launch { repo.setAppLock(on) }
+    fun setAppLockDelay(delay: LockDelay) = viewModelScope.launch { repo.setAppLockDelay(delay) }
+    fun setShareServers(on: Boolean) = viewModelScope.launch { repo.setShareServers(on) }
     fun setDownloadDir(uri: String?) = viewModelScope.launch { repo.setDownloadDir(uri) }
     fun setSort(key: String, asc: Boolean) = viewModelScope.launch { repo.setSort(key, asc) }
     fun setBrowserTipsSeen() = viewModelScope.launch { repo.setBrowserTipsSeen(true) }

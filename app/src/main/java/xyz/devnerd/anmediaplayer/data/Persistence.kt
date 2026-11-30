@@ -66,7 +66,10 @@ object AppRepo {
         // initial synchronous load so first frame has data
         runBlocking {
             val prefs = ctx.repoStore.data.first()
-            servers.addAll(parseServers(prefs[KEY_SERVERS]))
+            val rawServers = prefs[KEY_SERVERS]
+            servers.addAll(parseServers(rawServers))
+            // One-time migration: rewrite any plaintext passwords from older builds as ciphertext.
+            if (rawServers != null && hasPlaintextPassword(rawServers)) persistServers()
             bookmarks.addAll(parseBookmarks(prefs[KEY_BOOKMARKS]))
             progress.putAll(parseProgress(prefs[KEY_PROGRESS]))
             shortcuts.addAll(parseShortcuts(prefs[KEY_SHORTCUTS]))
@@ -114,8 +117,13 @@ object AppRepo {
     /** Ephemeral servers for "Browse without saving" — resolvable by id, not persisted, not shown in the Servers list. */
     private val transient = mutableStateMapOf<String, Server>()
 
-    fun addServer(s: Server) {
+    /**
+     * Save (or replace) a server. [share] = the user's explicit choice to suggest it to others
+     * on their ISP; even then, [ServerSharing] blocks sign-in and home-network servers.
+     */
+    fun addServer(s: Server, share: Boolean = false) {
         servers.removeAll { it.id == s.id }; servers.add(s); persistServers()
+        if (!share || xyz.devnerd.anmediaplayer.security.ServerSharing.blockReason(s.url, s.auth || !s.user.isNullOrBlank()) != null) return
         scope.launch {
             val isp = IspDetector.detect()
             ServerApi.submit(s.name, s.url, isp?.asn, isp?.org, s.auth, apiParserKey(s.parser))
@@ -177,7 +185,9 @@ object AppRepo {
         list.forEach { s ->
             put(JSONObject().apply {
                 put("id", s.id); put("name", s.name); put("url", s.url); put("protocol", s.protocol)
-                put("auth", s.auth); put("user", s.user ?: JSONObject.NULL); put("password", s.password ?: JSONObject.NULL)
+                // Password is stored only as Keystore ciphertext (see SecretBox); never plaintext.
+                val pw = s.password?.let { runCatching { xyz.devnerd.anmediaplayer.security.SecretBox.encrypt(it) }.getOrNull() }
+                put("auth", s.auth); put("user", s.user ?: JSONObject.NULL); put("password", pw ?: JSONObject.NULL)
                 put("parser", s.parser); put("lastUsed", s.lastUsed); put("favorite", s.favorite)
             })
         }
@@ -194,7 +204,7 @@ object AppRepo {
                         Server(
                             id = o.getString("id"), name = o.getString("name"), url = o.getString("url"),
                             protocol = o.optString("protocol", "HTTP"), auth = o.optBoolean("auth", false),
-                            user = o.optString("user").ifBlank { null }, password = o.optString("password").ifBlank { null },
+                            user = optStr(o, "user"), password = readPassword(o),
                             parser = o.optString("parser", "auto"), lastUsed = o.optString("lastUsed", ""),
                             favorite = o.optBoolean("favorite", false),
                         ),
@@ -203,6 +213,29 @@ object AppRepo {
             }
         }.getOrDefault(emptyList())
     }
+
+    /**
+     * String field or null. org.json's optString turns JSON null into the text "null", and older
+     * builds then wrote that back as a real string — treat both as absent.
+     */
+    private fun optStr(o: JSONObject, key: String): String? =
+        if (o.isNull(key)) null else o.optString(key).takeUnless { it.isBlank() || it == "null" }
+
+    /** Decrypts a stored password; plaintext from older builds is accepted (then migrated). */
+    private fun readPassword(o: JSONObject): String? {
+        val raw = optStr(o, "password") ?: return null
+        return if (xyz.devnerd.anmediaplayer.security.SecretBox.isEncrypted(raw)) {
+            xyz.devnerd.anmediaplayer.security.SecretBox.decrypt(raw) // null if restored onto another device
+        } else raw
+    }
+
+    private fun hasPlaintextPassword(raw: String): Boolean = runCatching {
+        val arr = JSONArray(raw)
+        (0 until arr.length()).any { i ->
+            val o = arr.getJSONObject(i)
+            optStr(o, "password")?.let { !xyz.devnerd.anmediaplayer.security.SecretBox.isEncrypted(it) } == true
+        }
+    }.getOrDefault(false)
 
     private fun serializeBookmarks(list: List<Bookmark>) = JSONArray().apply {
         list.forEach { put(JSONObject().apply { put("server", it.server); put("path", JSONArray(it.path)) }) }
