@@ -328,7 +328,9 @@ object DownloadsStore {
     @Volatile private var unmetered = true
     /** Concurrent transfers; the rest wait as QUEUED and start, oldest first, as slots free up. */
     private const val MAX_ACTIVE = 2
-    // Guards queue decisions (start/pump/pause-all) — job completions arrive on IO threads.
+    // Guards every [items] mutation and queue decision (start/pump/pause-all). Progress ticks and
+    // job completions arrive on IO threads while the UI removes rows — an unguarded
+    // indexOfFirst → items[i] = … could hit a shifted index and overwrite the wrong row.
     private val queueLock = Any()
     private var lastNotifyAt = 0L
 
@@ -373,7 +375,14 @@ object DownloadsStore {
         for (q in items.filter { it.state == DownloadState.QUEUED }) {
             if (items.count { it.state == DownloadState.DOWNLOADING } >= MAX_ACTIVE) break
             start(q.id)
+            // Still queued = the foreground service couldn't start (app in background) — the rest would fail too.
+            if (items.firstOrNull { it.id == q.id }?.state == DownloadState.QUEUED) break
         }
+    }
+
+    /** App came to the foreground — retry anything parked because the service couldn't start from the background. */
+    fun onAppForeground() {
+        if (::appCtx.isInitialized) pumpQueue()
     }
 
     private fun persist() {
@@ -400,18 +409,20 @@ object DownloadsStore {
     fun enqueue(ctx: Context, server: String, path: List<String>, file: String, title: String, sub: String, size: Long, durSec: Int, url: String, destDir: String? = null): EnqueueResult {
         if (url.isBlank()) return EnqueueResult.ALREADY
         val id = idFor(server, path, file)
-        items.firstOrNull { it.id == id }?.let { existing ->
-            if (existing.state != DownloadState.FAILED) return EnqueueResult.ALREADY
-            resume(id); return EnqueueResult.RETRIED
+        synchronized(queueLock) {
+            items.firstOrNull { it.id == id }?.let { existing ->
+                if (existing.state != DownloadState.FAILED) return EnqueueResult.ALREADY
+                resume(id); return EnqueueResult.RETRIED
+            }
+            items.add(Download(id, title, sub, file, size, DownloadState.QUEUED, 0, 0L, server, path, durSec, url, 0, null, destDir))
+            persist(); start(id)
         }
-        items.add(Download(id, title, sub, file, size, DownloadState.QUEUED, 0, 0L, server, path, durSec, url, 0, null, destDir))
-        persist(); start(id)
         // Resolve a poster (folder image, walking up to the show root) for the list thumbnail.
         scope.launch { MediaRepo.posterUrl(server, path)?.let { updateCover(id, it) } }
         return EnqueueResult.ADDED
     }
 
-    private fun updateCover(id: String, coverUrl: String) {
+    private fun updateCover(id: String, coverUrl: String): Unit = synchronized(queueLock) {
         val i = items.indexOfFirst { it.id == id }
         if (i < 0) return
         items[i] = items[i].copy(coverUrl = coverUrl)
@@ -433,7 +444,7 @@ object DownloadsStore {
     }
 
     /** Wipe any existing bytes (partial or completed) and re-download from scratch. */
-    fun restart(ctx: Context, id: String) {
+    fun restart(ctx: Context, id: String): Unit = synchronized(queueLock) {
         stopTransfer(id)
         val i = items.indexOfFirst { it.id == id }
         if (i < 0) return
@@ -449,8 +460,9 @@ object DownloadsStore {
         if (cur.state == DownloadState.DOWNLOADING && jobs[id]?.isActive == true) return
         val busy = items.count { it.state == DownloadState.DOWNLOADING && it.id != id }
         if (!networkAllowed() || busy >= MAX_ACTIVE) { update(id, DownloadState.QUEUED); return }
+        // Service first: if Android refuses it (background start), stay QUEUED — onAppForeground() retries.
+        if (!maybeStartService()) { update(id, DownloadState.QUEUED); return }
         update(id, DownloadState.DOWNLOADING)
-        maybeStartService()
         // A just-cancelled job may still be unwinding (closing its file) — wait for it so two writers never share the partial.
         val prev = jobs[id]
         val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
@@ -466,8 +478,19 @@ object DownloadsStore {
     }
 
     /** Foreground service exempts the transfer from background process freezing/network throttling. */
-    private fun maybeStartService() {
-        if (::appCtx.isInitialized) ContextCompat.startForegroundService(appCtx, Intent(appCtx, DownloadService::class.java))
+    private fun maybeStartService(): Boolean {
+        if (!::appCtx.isInitialized) return false
+        return try {
+            ContextCompat.startForegroundService(appCtx, Intent(appCtx, DownloadService::class.java))
+            true
+        } catch (e: IllegalStateException) {
+            // Android 12+ ForegroundServiceStartNotAllowedException (an IllegalStateException): no
+            // foreground-service starts from the background, e.g. a Wi-Fi callback while the app is
+            // backgrounded, or after the Android 15 dataSync daily limit. An already-running service
+            // still covers the new transfer.
+            android.util.Log.w("AnMediaPlayer", "Download service start refused", e)
+            DownloadService.running
+        }
     }
 
     private fun maybeStopService() {
@@ -549,44 +572,74 @@ object DownloadsStore {
         }
     }
 
-    /** Move the completed partial to its final home and mark DONE. */
+    /**
+     * Move the completed partial to its final home and mark DONE. Tries, in order: the user's
+     * chosen folder (SAF), the public Downloads/AnMediaPlayer folder, and finally keeping the file
+     * where it is (app-private Movies dir). The source is deleted only after a copy that
+     * verifiably wrote every byte, so a refused or short copy can never lose the download.
+     */
     private fun finish(d: Download, out: java.io.File, bytes: Long) {
-        // Move into the user's chosen folder (SAF) if set; else into the public Downloads/AnMediaPlayer folder.
-        val finalUri = d.destDir?.let { tree ->
-            runCatching {
-                val dir = androidx.documentfile.provider.DocumentFile.fromTreeUri(appCtx, android.net.Uri.parse(tree)) ?: return@runCatching null
-                val doc = dir.createFile(mimeFor(d.file), d.file) ?: return@runCatching null
-                appCtx.contentResolver.openOutputStream(doc.uri)?.use { os -> out.inputStream().use { it.copyTo(os) } }
-                out.delete()
-                doc.uri.toString()
-            }.getOrNull()
-        } ?: moveToPublicDownloads(out, d.file)
+        val finalUri = d.destDir?.let { copyToTree(it, out, d.file) }
+            ?: moveToPublicDownloads(out, d.file)
+            ?: android.net.Uri.fromFile(out).toString()
         update(d.id, DownloadState.DONE, 100, System.currentTimeMillis(), localUri = finalUri, downloadedBytes = bytes)
     }
 
-    /** No custom folder picked → land in the shared Download/AnMediaPlayer folder (visible to other apps), unicode name preserved. */
-    private fun moveToPublicDownloads(src: java.io.File, displayName: String): String {
-        return runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                val values = android.content.ContentValues().apply {
-                    put(android.provider.MediaStore.Downloads.DISPLAY_NAME, displayName)
-                    put(android.provider.MediaStore.Downloads.MIME_TYPE, mimeFor(displayName))
-                    put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/AnMediaPlayer")
-                }
-                val uri = appCtx.contentResolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: return@runCatching null
-                appCtx.contentResolver.openOutputStream(uri)?.use { os -> src.inputStream().use { it.copyTo(os) } }
-                src.delete()
-                uri.toString()
-            } else {
-                @Suppress("DEPRECATION")
-                val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "AnMediaPlayer").apply { mkdirs() }
-                val dest = java.io.File(dir, displayName)
-                src.copyTo(dest, overwrite = true)
-                src.delete()
-                android.net.Uri.fromFile(dest).toString()
+    /** Copy [src] into [uri]; true only if the stream opened and the full length landed. */
+    private fun copyChecked(src: java.io.File, uri: android.net.Uri): Boolean {
+        val os = appCtx.contentResolver.openOutputStream(uri) ?: return false
+        val copied = os.use { o -> src.inputStream().use { it.copyTo(o, 256 * 1024) } }
+        return copied == src.length()
+    }
+
+    /** User-picked SAF folder. Null (source untouched, half-made doc removed) on any failure. */
+    private fun copyToTree(tree: String, src: java.io.File, displayName: String): String? {
+        val dir = runCatching { androidx.documentfile.provider.DocumentFile.fromTreeUri(appCtx, android.net.Uri.parse(tree)) }.getOrNull()
+            ?: return null
+        val doc = runCatching { dir.createFile(mimeFor(displayName), displayName) }.getOrNull() ?: return null
+        if (!runCatching { copyChecked(src, doc.uri) }.getOrDefault(false)) {
+            runCatching { doc.delete() }
+            return null
+        }
+        src.delete()
+        return doc.uri.toString()
+    }
+
+    /** No custom folder picked → shared Download/AnMediaPlayer folder (visible to other apps), unicode name preserved. Null on failure. */
+    private fun moveToPublicDownloads(src: java.io.File, displayName: String): String? {
+        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            val resolver = appCtx.contentResolver
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, displayName)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, mimeFor(displayName))
+                put(android.provider.MediaStore.Downloads.RELATIVE_PATH, "${android.os.Environment.DIRECTORY_DOWNLOADS}/AnMediaPlayer")
+                // Hidden from other apps until the copy completes.
+                put(android.provider.MediaStore.Downloads.IS_PENDING, 1)
             }
-        }.getOrNull() ?: android.net.Uri.fromFile(src).toString()
+            val uri = runCatching { resolver.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) }.getOrNull()
+                ?: return null
+            val ok = runCatching {
+                copyChecked(src, uri) &&
+                    resolver.update(uri, android.content.ContentValues().apply { put(android.provider.MediaStore.Downloads.IS_PENDING, 0) }, null, null) > 0
+            }.getOrDefault(false)
+            if (!ok) {
+                runCatching { resolver.delete(uri, null, null) }
+                return null
+            }
+            src.delete()
+            uri.toString()
+        } else {
+            @Suppress("DEPRECATION")
+            val dir = java.io.File(android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS), "AnMediaPlayer")
+            val dest = java.io.File(dir, displayName)
+            val ok = runCatching { dir.mkdirs(); src.copyTo(dest, overwrite = true).length() == src.length() }.getOrDefault(false)
+            if (!ok) {
+                runCatching { dest.delete() }
+                return null
+            }
+            src.delete()
+            android.net.Uri.fromFile(dest).toString()
+        }
     }
 
     private fun mimeFor(file: String) = when (file.substringAfterLast('.', "").lowercase()) {
@@ -596,14 +649,14 @@ object DownloadsStore {
     }
 
     /** Progress tick from a transfer — dropped unless still DOWNLOADING, so a late tick can't undo a pause. */
-    private fun reportProgress(id: String, pct: Int, written: Long) {
+    private fun reportProgress(id: String, pct: Int, written: Long): Unit = synchronized(queueLock) {
         val i = items.indexOfFirst { it.id == id }
         if (i < 0 || items[i].state != DownloadState.DOWNLOADING) return
         items[i] = items[i].copy(progress = pct, downloadedBytes = written)
         refreshNotification()
     }
 
-    private fun update(id: String, state: DownloadState, progress: Int? = null, completedAt: Long? = null, localUri: String? = null, downloadedBytes: Long? = null) {
+    private fun update(id: String, state: DownloadState, progress: Int? = null, completedAt: Long? = null, localUri: String? = null, downloadedBytes: Long? = null): Unit = synchronized(queueLock) {
         val i = items.indexOfFirst { it.id == id }
         if (i < 0) return
         val prev = items[i]
@@ -639,13 +692,17 @@ object DownloadsStore {
     }
 
     fun remove(ctx: Context, id: String, deleteFile: Boolean = false) {
-        stopTransfer(id)
         DownloadService.cancelResult(ctx, id)
-        val item = items.firstOrNull { it.id == id }
+        val item = synchronized(queueLock) {
+            stopTransfer(id)
+            items.firstOrNull { it.id == id }.also {
+                items.removeAll { it.id == id }
+                persist()
+            }
+        }
         // A partial is useless once its row is gone — always drop it; finished files only when asked.
+        // (File I/O outside the lock: a content-provider delete can be slow.)
         if (item != null) deleteBytes(ctx, item, includeFinished = deleteFile)
-        items.removeAll { it.id == id }
-        persist()
         maybeStopService()
     }
 
