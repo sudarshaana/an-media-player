@@ -29,6 +29,8 @@ class DownloadService : Service() {
             private set
 
         private fun ensureChannels(ctx: Context) {
+            // Channels are API 26+; minSdk is 24 (NotificationCompat ignores the channel id there).
+            if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return
             val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
             if (nm.getNotificationChannel(CHANNEL_ID) == null) {
                 nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Downloads", NotificationManager.IMPORTANCE_LOW))
@@ -102,6 +104,32 @@ class DownloadService : Service() {
     override fun onDestroy() {
         running = false
         super.onDestroy()
+    }
+
+    /**
+     * Android 15+ (targetSdk 35+): a dataSync service gets 6 h per 24 h. When it runs out, the
+     * system calls this and the service must stop within seconds or the app is killed. Pause
+     * everything (partials are kept, so resume continues from the same byte) and tell the user.
+     * Android won't allow another dataSync start until the app is opened again, which also
+     * resets the limit.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        DownloadsStore.pauseAll()
+        notifyTimeLimit(this)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun notifyTimeLimit(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java) ?: return
+        val n = NotificationCompat.Builder(ctx, CHANNEL_DONE)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("Downloads paused")
+            .setContentText("Android's background download limit was reached. Open the app to resume.")
+            .setContentIntent(openApp(ctx))
+            .setAutoCancel(true)
+            .build()
+        runCatching { nm.notify(NOTIF_ID + 1, n) }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY

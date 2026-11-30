@@ -13,6 +13,13 @@ import xyz.devnerd.anmediaplayer.ui.screens.settings.SettingsActions
 import xyz.devnerd.anmediaplayer.ui.theme.AnMediaPlayerTheme
 
 class MainActivity : AppCompatActivity() {
+    override fun onStart() {
+        super.onStart()
+        // Foreground again: start downloads that were parked because Android refused the
+        // download service while we were in the background.
+        xyz.devnerd.anmediaplayer.data.DownloadsStore.onAppForeground()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // TVs are fixed-landscape — undo the manifest portrait lock on Leanback devices.
