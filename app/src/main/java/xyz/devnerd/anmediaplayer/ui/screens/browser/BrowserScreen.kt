@@ -265,7 +265,7 @@ fun BrowserScreen(
                     navigationIcon = { IconButton(onClick = onUp) { Icon(Icons.AutoMirrored.Outlined.ArrowBack, "Up") } },
                     title = {
                         Column {
-                            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                            Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                             if (navPattern == NavPattern.BACKSTACK && server != null) {
                                 Text(server.name, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
@@ -279,7 +279,7 @@ fun BrowserScreen(
                             IconButton(onClick = { onToggleBookmark(serverId, path) }, modifier = actionBtn) {
                                 Icon(
                                     if (bookmarked) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
-                                    "Bookmark folder",
+                                    if (bookmarked) "Remove bookmark" else "Bookmark folder",
                                     tint = if (bookmarked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = actionIcon,
                                 )

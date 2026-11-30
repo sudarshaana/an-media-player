@@ -99,6 +99,8 @@ fun ConnectScreen(
     onConnected: (serverId: String) -> Unit,
     modifier: Modifier = Modifier,
     editServer: Server? = null,
+    /** Initial state of "Share with others on my ISP" (Settings ▸ Share servers I add). */
+    shareDefault: Boolean = false,
 ) {
     val editing = editServer != null
     var name by remember { mutableStateOf(editServer?.name ?: "") }
@@ -107,6 +109,7 @@ fun ConnectScreen(
     var user by remember { mutableStateOf(editServer?.user ?: "") }
     var pass by remember { mutableStateOf(editServer?.password ?: "") }
     var showPass by remember { mutableStateOf(false) }
+    var share by remember { mutableStateOf(shareDefault) }
     var connecting by remember { mutableStateOf(false) }
     var unreachableServer by remember { mutableStateOf<Server?>(null) }
     val scope = rememberCoroutineScope()
@@ -209,9 +212,23 @@ fun ConnectScreen(
                     )
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Icon(Icons.Outlined.Shield, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(15.dp))
-                        Text("Stored with Keystore-backed encryption (DataStore + Tink).", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Password is encrypted with a key kept in Android Keystore.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
+            }
+
+            // Share to the ISP suggestions catalog — opt-in per server; some servers never qualify.
+            val shareBlock = xyz.devnerd.anmediaplayer.security.ServerSharing.blockReason(url, needAuth)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Share with others on my ISP", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                    Text(
+                        shareBlock?.reason ?: "Sends this server's name and address so other users on your ISP see it in suggestions.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(checked = share && shareBlock == null, enabled = shareBlock == null, onCheckedChange = { share = it })
             }
 
             Button(
@@ -223,7 +240,7 @@ fun ConnectScreen(
                         val server = buildServer(name, url, proto, resolvedParser, needAuth, user, pass, editServer)
                         connecting = false
                         if (reachable) {
-                            AppRepo.addServer(server)
+                            AppRepo.addServer(server, share = share)
                             onConnected(server.id)
                         } else {
                             unreachableServer = server
@@ -274,7 +291,7 @@ fun ConnectScreen(
             text = { Text("AnMediaPlayer couldn't verify that \"${pending.name}\" is accessible right now. You can add it anyway and connect later.") },
             confirmButton = {
                 TextButton(onClick = {
-                    AppRepo.addServer(pending)
+                    AppRepo.addServer(pending, share = share)
                     unreachableServer = null
                     onConnected(pending.id)
                 }) { Text("Add anyway") }

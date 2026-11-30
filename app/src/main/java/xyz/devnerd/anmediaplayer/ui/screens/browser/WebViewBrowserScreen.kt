@@ -106,11 +106,20 @@ fun WebViewBrowserScreen(
                             return false
                         }
 
+                        // Hosts we've already answered once for the current page load. A second
+                        // challenge from the same host means the saved credentials were rejected:
+                        // cancel instead of re-sending them in an endless loop.
+                        private val answered = mutableSetOf<String>()
+                        private val serverHost = runCatching { Uri.parse(server.url).host?.lowercase() }.getOrNull()
+
                         override fun onReceivedHttpAuthRequest(view: WebView, handler: HttpAuthHandler, host: String, realm: String) {
-                            if (server.auth && !server.user.isNullOrBlank()) {
+                            // Only ever hand the saved login to the saved server's own host — never to
+                            // another site a listing links to.
+                            val ours = serverHost != null && host.lowercase() == serverHost
+                            if (ours && server.auth && !server.user.isNullOrBlank() && answered.add(host.lowercase())) {
                                 handler.proceed(server.user, server.password ?: "")
                             } else {
-                                super.onReceivedHttpAuthRequest(view, handler, host, realm)
+                                handler.cancel()
                             }
                         }
 
@@ -120,6 +129,7 @@ fun WebViewBrowserScreen(
 
                         override fun onPageFinished(view: WebView, url: String?) {
                             canGoBack = view.canGoBack()
+                            answered.clear()
                         }
                     }
                     webChromeClient = object : WebChromeClient() {

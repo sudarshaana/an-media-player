@@ -14,6 +14,7 @@ class AnApplication : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         AppRepo.init(this)
         DownloadsStore.init(this)
+        xyz.devnerd.anmediaplayer.security.AppLock.init(this)
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader =

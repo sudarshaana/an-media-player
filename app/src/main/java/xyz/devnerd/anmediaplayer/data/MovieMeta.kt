@@ -91,6 +91,7 @@ object OmdbRepo {
                 null
             }
             cache[name] = info
+            android.util.Log.d("AnMediaPlayer", "DBG omdb fetch name=[$name] q=[$title/$year] -> ${info?.title}/${info?.poster}")
             info
         } finally {
             synchronized(inFlight) { inFlight.remove(name) }

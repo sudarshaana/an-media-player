@@ -48,6 +48,7 @@ play-services-cast-framework = { group = "com.google.android.gms", name = "play-
 androidx-media3-cast = { group = "androidx.media3", name = "media3-cast", version.ref = "media3Cast" }
 androidx-mediarouter = { group = "androidx.mediarouter", name = "mediarouter", version = "1.7.0" }
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version = "1.7.0" }
+androidx-biometric = { group = "androidx.biometric", name = "biometric", version = "1.1.0" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

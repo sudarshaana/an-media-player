@@ -53,6 +53,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -223,7 +224,7 @@ private fun SectionHead(
                 action,
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).padding(horizontal = 8.dp, vertical = 4.dp),
+                modifier = Modifier.minimumInteractiveComponentSize().clip(RoundedCornerShape(8.dp)).clickable(onClick = onAction).padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
         if (toggleLabel != null) {
@@ -233,7 +234,9 @@ private fun SectionHead(
                 state = rememberTooltipState(),
             ) {
                 Box(
+                    // 30dp visual chip, 48dp touch target.
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(30.dp)
                         .clip(CircleShape)
                         .background(if (toggled) MaterialTheme.colorScheme.primaryContainer else Color.Transparent)
@@ -256,7 +259,13 @@ private fun SectionHead(
 private fun ContinueCard(item: ContinueItem, pct: Int, offline: Boolean, onClick: () -> Unit) {
     val minsLeft = ((item.durSec - item.posSec) / 60).coerceAtLeast(0)
     // Series episodes save no sibling cover (poster lives at the show root) → walk up.
-    val cover = item.coverUrl ?: rememberMediaPoster(item.server, item.path)
+    val folderPoster = item.coverUrl ?: rememberMediaPoster(item.server, item.path)
+    // No image in the folder → the same IMDb poster the browser shows for this file.
+    val meta = xyz.devnerd.anmediaplayer.ui.components.rememberMovieInfo(
+        item.file.takeIf { folderPoster == null && xyz.devnerd.anmediaplayer.data.OmdbRepo.isLikelyTitle(it) },
+    )
+    val cover = folderPoster ?: meta?.poster
+    android.util.Log.d("AnMediaPlayer", "DBG continue file=${item.file} folderPoster=$folderPoster meta=${meta?.title}/${meta?.poster}")
     Column(Modifier.width(270.dp).focusHighlight(RoundedCornerShape(16.dp)).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)) {
         Box(
             Modifier

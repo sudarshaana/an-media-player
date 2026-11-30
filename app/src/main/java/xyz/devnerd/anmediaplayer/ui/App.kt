@@ -175,6 +175,7 @@ fun App(
             }
             composable(ROUTE_CONNECT) {
                 ConnectScreen(
+                    shareDefault = settings.shareServers,
                     onClose = { navController.popBackStack() },
                     onConnected = { server ->
                         navController.navigate(browseRoute(server, emptyList())) {

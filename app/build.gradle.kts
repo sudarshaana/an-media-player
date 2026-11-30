@@ -29,7 +29,7 @@ android {
         buildConfigField(
             "String",
             "OPENSUBTITLES_API_KEY",
-            "\"${localProps.getProperty("opensubtitles.apiKey", "onu90Xh17U1LRaCDgZKNKbfTrDNl0X2f")}\"",
+            "\"${localProps.getProperty("opensubtitles.apiKey", "")}\"",
         )
         buildConfigField(
             "String",
@@ -77,6 +77,7 @@ dependencies {
     implementation(libs.androidx.media3.cast)
     implementation(libs.androidx.mediarouter)
     implementation(libs.androidx.appcompat)
+    implementation(libs.androidx.biometric)
     implementation("androidx.documentfile:documentfile:1.0.1")
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.graphics)
